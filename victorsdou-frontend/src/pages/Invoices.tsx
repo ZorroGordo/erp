@@ -42,6 +42,8 @@ interface Invoice {
   };
   lines?: LineItem[];
   subtotalPen?: string;
+  entityEmail?: string | null;
+  purchaseOrderRef?: string | null;
 }
 
 interface Customer {
@@ -55,6 +57,7 @@ interface Customer {
 
 interface LineItem {
   description: string;
+  productId?: string | null;
   qty: number;
   unitPrice: number;
   igvRate: number;
@@ -625,8 +628,12 @@ function EditInvoiceModal({ invoice, onClose }: { invoice: Invoice; onClose: () 
   const facturasOn = !!useGuiaCfg()?.facturasEnabled;
   const [entityDocNo, setEntityDocNo] = useState(invoice.entityDocNo);
   const [entityName, setEntityName] = useState(invoice.entityName);
-  const [entityEmail, setEntityEmail] = useState(invoice.customer?.displayName || '');
-  const [lines, setLines] = useState<LineItem[]>(invoice.lines || [{ ...BLANK_LINE }]);
+  const [entityEmail, setEntityEmail] = useState(invoice.entityEmail || '');
+  const [purchaseOrderRef, setPurchaseOrderRef] = useState(invoice.purchaseOrderRef || '');
+  // Cantidades/precios llegan como texto (Decimal) → número para poder editarlas
+  const [lines, setLines] = useState<LineItem[]>(invoice.lines?.length
+    ? invoice.lines.map(l => ({ ...l, qty: Number(l.qty) || 0, unitPrice: Number(l.unitPrice) || 0, igvRate: Number(l.igvRate ?? 0.18), discountPct: Number(l.discountPct) || 0 }))
+    : [{ ...BLANK_LINE }]);
   const [paymentDueDays, setPaymentDueDays] = useState(invoice.paymentDueDays || 0);
   const [productSearch, setProductSearch] = useState('');
   const [productDropdownOpen, setProductDropdownOpen] = useState(false);
@@ -670,7 +677,8 @@ function EditInvoiceModal({ invoice, onClose }: { invoice: Invoice; onClose: () 
         entityName: entityName.trim(),
         entityEmail: entityEmail.trim() || undefined,
         paymentDueDays: paymentDueDays > 0 ? paymentDueDays : undefined,
-        items: lines.map(l => ({ description: l.description, qty: l.qty, unitPrice: l.unitPrice, igvRate: l.igvRate })),
+        purchaseOrderRef: purchaseOrderRef.trim() || null,
+        items: lines.map(l => ({ description: l.description, productId: l.productId ?? undefined, qty: l.qty, unitPrice: l.unitPrice, igvRate: l.igvRate })),
       }).then(async (r) => {
         if (emitAfter) await api.post(`/v1/invoices/${invoice.id}/emit`);
         return r.data.data;
@@ -720,9 +728,16 @@ function EditInvoiceModal({ invoice, onClose }: { invoice: Invoice; onClose: () 
             <p className="text-xs text-gray-400 mt-1.5">Vencimiento: {paymentDueDays > 0 ? new Date(Date.now() + paymentDueDays * 86400000).toLocaleDateString('es-PE') : 'Al contado'}</p>
           </div>
 
+          <div className="rounded-2xl p-5 border border-gray-200">
+            <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide block mb-2">N° de orden de compra del cliente (opcional)</label>
+            <input className="input w-64 font-mono" placeholder="Ej. 4500123456" value={purchaseOrderRef} onChange={e => setPurchaseOrderRef(e.target.value)} />
+            <p className="text-xs text-gray-400 mt-1.5">Sale en la factura como «ORDEN DE COMPRA: …» (p.ej. SPSA).</p>
+          </div>
+
           <div>
             <div className="flex items-center justify-between mb-3">
               <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Productos / Servicios</label>
+              <p className="text-[11px] text-gray-400 mr-auto ml-3">Ajusta las cantidades a lo que el cliente recibió.</p>
               <button onClick={() => setLines(ls => [...ls, { ...BLANK_LINE }])} className="flex items-center gap-1 text-xs text-brand-600 hover:text-brand-800 font-medium">
                 <Plus size={13} /> Línea libre
               </button>
@@ -989,14 +1004,22 @@ export default function Invoices() {
 
   const bulkCreateMutation = useMutation({
     mutationFn: (payload: { orderIds: string[]; emitAfter?: boolean }) => api.post('/v1/invoices/from-orders', payload),
-    onMutate: () => toast.loading('Creando facturas…'),
-    onSuccess: () => {
+    onMutate: () => { toast.loading('Creando facturas…', { id: 'bulk-inv' }); },
+    onSuccess: async (res: any, payload) => {
       qc.invalidateQueries({ queryKey: ['invoices'] });
       qc.invalidateQueries({ queryKey: ['pending-orders'] });
-      toast.success('✅ Facturas creadas');
+      toast.success('✅ Facturas creadas', { id: 'bulk-inv' });
       setSelectedOrders(new Set());
+      // Un solo pedido sin emitir → abrir el borrador para ajustar cantidades / OC
+      const created = (res?.data?.data ?? []).filter((r: any) => r.invoiceId);
+      if (!payload.emitAfter && created.length === 1) {
+        try {
+          const inv = await api.get(`/v1/invoices/${created[0].invoiceId}`).then(r => r.data.data);
+          setEditingInvoice(inv);
+        } catch { /* la factura igual quedó creada en borrador */ }
+      }
     },
-    onError: (e: any) => toast.error(e?.response?.data?.detail ?? 'Error'),
+    onError: (e: any) => toast.error(e?.response?.data?.detail ?? 'Error', { id: 'bulk-inv' }),
   });
 
   const { data: guiaCfg } = useQuery<any>({
@@ -1167,7 +1190,7 @@ export default function Invoices() {
                               )}
                               {inv.status === 'DRAFT' && inv.docType !== 'GUIA_REMISION' && (
                                 <>
-                                  <button onClick={() => setEditingInvoice(inv)} className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 rounded-lg text-xs font-medium hover:bg-gray-200 transition-all">Edit</button>
+                                  <button onClick={() => setEditingInvoice(inv)} className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 rounded-lg text-xs font-medium hover:bg-gray-200 transition-all">Editar cantidades</button>
                                   {inv.docType !== 'GUIA_REMISION' && facturasOn && (
 <button onClick={() => emitMutation.mutate(inv.id)} disabled={emitMutation.isPending} className="flex items-center gap-1.5 px-3 py-1.5 bg-brand-600 text-white rounded-lg text-xs font-medium hover:bg-brand-700 disabled:opacity-50 transition-all">
                                     {emitMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />} Emitir
@@ -1229,6 +1252,7 @@ export default function Invoices() {
                                   <div>
                                     <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Info SUNAT</p>
                                     <p className="text-xs text-gray-600">Serie: {detail.series}-{String(detail.correlative).padStart(8, '0')}</p>
+                                    {detail.purchaseOrderRef && <p className="text-xs text-gray-600">Orden de compra: <span className="font-mono">{detail.purchaseOrderRef}</span></p>}
                                     {detail.hashCpe && <p className="text-xs text-gray-500 font-mono truncate">Hash: {detail.hashCpe}</p>}
                                     {detail.cdrResponse && <p className="text-xs text-gray-500 truncate">CDR: {detail.cdrResponse}</p>}
                                     {detail.rejectionReason && <p className="text-xs text-red-600">Rechazo: {detail.rejectionReason}</p>}

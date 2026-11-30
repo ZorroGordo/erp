@@ -314,6 +314,19 @@ export async function salesRoutes(app: FastifyInstance) {
     return reply.send({ data: updated });
   });
 
+  // ── Update purchase order ref (N° de OC del cliente, opcional) ───────────────
+  app.patch('/:id/purchase-order-ref', { preHandler: [requireAnyOf('SALES_AGENT', 'SALES_MGR', 'OPS_MGR', 'FINANCE_MGR', 'ACCOUNTANT', 'SUPER_ADMIN')] }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const { purchaseOrderRef } = req.body as { purchaseOrderRef?: string | null };
+    const ref = purchaseOrderRef?.trim() || null;
+    const order = await prisma.salesOrder.update({ where: { id }, data: { purchaseOrderRef: ref } });
+    // Si ya hay una factura en borrador para el pedido, mantenerla igual
+    if (order.invoiceId) {
+      await prisma.invoice.updateMany({ where: { id: order.invoiceId, status: 'DRAFT' as never }, data: { purchaseOrderRef: ref } });
+    }
+    return reply.send({ data: order });
+  });
+
   // ── Update invoice type ──────────────────────────────────────────────────────
   app.patch('/:id/invoice-type', { preHandler: [requireAnyOf('SALES_AGENT', 'SALES_MGR', 'OPS_MGR', 'FINANCE_MGR')] }, async (req, reply) => {
     const { id } = req.params as { id: string };

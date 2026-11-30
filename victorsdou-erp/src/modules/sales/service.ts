@@ -67,6 +67,7 @@ export async function createOrder(input: {
   deliveryAddressId?: string; sucursalId?: string;
   lines: { productId: string; qty: number; notes?: string; unitPriceOverride?: number; discountPct?: number }[];
   notes?: string; createdBy: string; invoiceType?: string; masterDiscountPct?: number;
+  purchaseOrderRef?: string | null;
   paymentCondition?: 'CONTADO' | 'CREDITO'; creditPaymentTermsDays?: number | null;
 }) {
   const credit = resolvePaymentCondition(input.paymentCondition, input.creditPaymentTermsDays, input.deliveryDate ?? null, new Date());
@@ -107,6 +108,7 @@ export async function createOrder(input: {
       igvPen,
       totalPen,
       invoiceType: input.invoiceType ?? null,
+      purchaseOrderRef: input.purchaseOrderRef?.trim() || null,
       ...(input.deliveryAddressId ? { deliveryAddressId: input.deliveryAddressId } : {}),
       ...(input.deliveryDate ? { deliveryDate: new Date(input.deliveryDate) } : {}),
       ...(input.sucursalId ? { sucursalId: input.sucursalId } : {}),

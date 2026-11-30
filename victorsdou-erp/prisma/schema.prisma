@@ -1347,6 +1347,7 @@ model SalesOrder {
   creditPaymentTermsDays Int?          // Override customer's paymentTermsDays for this order
   paymentDueDate         DateTime?     // Calculated due date when paying on credit
   invoiceType            String?       // BOLETA | FACTURA
+  purchaseOrderRef       String?       // N° de orden de compra del cliente (p.ej. SPSA), opcional
   confirmedAt              DateTime?
   notes                    String?
   ecommerceOrderId         String?
@@ -1431,6 +1432,7 @@ model Invoice {
   hashCpe              String?
   qrCodeUrl            String?
   rejectionReason      String?
+  purchaseOrderRef     String?           // N° de OC del cliente; va en observaciones de la factura
   nubefactId           String?
   pdfUrl               String?
   xmlUrl               String?

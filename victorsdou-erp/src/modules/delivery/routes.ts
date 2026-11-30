@@ -1,18 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { requireAnyOf } from '../../middleware/auth';
 import { prisma } from '../../lib/prisma';
+import { optimizeStops, normalizeDistrict } from './geo';
 
 // Day-of-week index → delivery day code
 const DOW_MAP = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
-// District-level sort order for Lima (common delivery groupings)
-const DISTRICT_ORDER: Record<string, number> = {
-  'Miraflores': 1, 'San Isidro': 2, 'Surco': 3, 'La Molina': 4,
-  'San Borja': 5, 'San Miguel': 6, 'Lince': 7, 'Jesús María': 8,
-  'Pueblo Libre': 9, 'Magdalena': 10, 'Barranco': 11, 'Chorrillos': 12,
-  'Villa María del Triunfo': 13, 'Los Olivos': 14, 'Independencia': 15,
-  'Cercado de Lima': 16, 'Breña': 17, 'Rímac': 18, 'SJL': 19, 'Ate': 20,
-};
 
 export async function deliveryRoutes(app: FastifyInstance) {
 
@@ -34,7 +27,7 @@ export async function deliveryRoutes(app: FastifyInstance) {
 
   // ── POST /v1/delivery/routes ──────────────────────────────────────────────
   app.post('/routes', {
-    preHandler: [requireAnyOf('OPS_MGR', 'SUPER_ADMIN')],
+    preHandler: [requireAnyOf('OPS_MGR', 'SALES_MGR', 'SUPER_ADMIN')],
   }, async (req, reply) => {
     const body = req.body as {
       scheduledDate: string;
@@ -60,6 +53,11 @@ export async function deliveryRoutes(app: FastifyInstance) {
       },
       include: { jobs: true, driver: { include: { employee: true } } },
     });
+    // Vincular cada pedido a su parada para que salga de «Pedidos pendientes»
+    // (antes quedaba siempre pendiente porque deliveryJobId nunca se llenaba).
+    for (const job of route.jobs) {
+      await prisma.salesOrder.updateMany({ where: { id: job.salesOrderId }, data: { deliveryJobId: job.id } });
+    }
     return reply.code(201).send({ data: route });
   });
 
@@ -174,13 +172,8 @@ export async function deliveryRoutes(app: FastifyInstance) {
         }),
     ];
 
-    // Sort by district order
-    const sorted = rawStops.sort((a, b) => {
-      const oa = DISTRICT_ORDER[a.district] ?? 99;
-      const ob = DISTRICT_ORDER[b.district] ?? 99;
-      if (oa !== ob) return oa - ob;
-      return a.district.localeCompare(b.district);
-    });
+    // Orden por cercanía saliendo del obrador (ver geo.ts)
+    const { ordered: sorted } = optimizeStops(rawStops, s => s.district);
 
     const stops: Stop[] = sorted.map((s, i) => ({ ...s, sequence: i + 1 }));
 
@@ -247,7 +240,8 @@ export async function deliveryRoutes(app: FastifyInstance) {
   app.post('/suggest-route', {
     preHandler: [requireAnyOf('OPS_MGR', 'SALES_MGR', 'SUPER_ADMIN')],
   }, async (req, reply) => {
-    const { orderIds } = req.body as { orderIds: string[] };
+    // optimize=false → «Ruta manual»: respeta el orden en que llegan los pedidos.
+    const { orderIds, optimize = true } = req.body as { orderIds: string[]; optimize?: boolean };
     if (!orderIds?.length) return reply.code(400).send({ error: 'orderIds required' });
 
     const orders = await prisma.salesOrder.findMany({
@@ -302,17 +296,11 @@ export async function deliveryRoutes(app: FastifyInstance) {
       };
     });
 
-    // Sort by postal code first, then by district order
-    const sorted = stops.sort((a, b) => {
-      // Group by postal code
-      if (a.postalCode && b.postalCode && a.postalCode !== b.postalCode) {
-        return a.postalCode.localeCompare(b.postalCode);
-      }
-      // Then by district order
-      const oa = DISTRICT_ORDER[a.district] ?? 99;
-      const ob = DISTRICT_ORDER[b.district] ?? 99;
-      return oa - ob;
-    });
+    // Orden: por cercanía desde el obrador (optimize) o el orden elegido (manual)
+    const byId = new Map(stops.map(st => [st.salesOrderId, st]));
+    const inGivenOrder = orderIds.map(id => byId.get(id)).filter((x): x is RouteStop => !!x);
+    const opt = optimizeStops(inGivenOrder, st => st.district);
+    const sorted = optimize ? opt.ordered : inGivenOrder;
 
     // Group by postal code
     const byPostalCode: Record<string, RouteStop[]> = {};
@@ -324,7 +312,10 @@ export async function deliveryRoutes(app: FastifyInstance) {
 
     return reply.send({
       total: sorted.length,
-      stops: sorted.map((s, i) => ({ ...s, sequence: i + 1 })),
+      optimized: !!optimize,
+      estimatedKm: optimize ? opt.estimatedKm : null,
+      unlocatedCount: opt.unlocatedCount,
+      stops: sorted.map((s, i) => ({ ...s, sequence: i + 1, districtKey: normalizeDistrict(s.district) })),
       byPostalCode: Object.entries(byPostalCode).map(([code, ss]) => ({
         postalCode: code === 'SIN_CP' ? null : code,
         count: ss.length,

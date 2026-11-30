@@ -79,6 +79,9 @@ export async function emitInvoice(id: string) {
     currency: invoice.currency,
     paymentDueDate: invoice.docType === 'FACTURA' ? invoice.paymentDueDate : null,
     totalPen: total,
+    // N° de OC del cliente (SPSA lo exige en la factura). Factpro v3 no documenta
+    // un campo propio de orden de compra, así que va en observaciones.
+    observaciones: (invoice as any).purchaseOrderRef ? `ORDEN DE COMPRA: ${(invoice as any).purchaseOrderRef}` : undefined,
     items: invoice.lines.map(l => ({
       descripcion: l.description,
       cantidad: Number(l.qty),
