@@ -1231,6 +1231,7 @@ export default function SalesOrders() {
   const [customerId,  setCustomerId]  = useState('');
   const [channel,     setChannel]     = useState('SALES_AGENT');
   const [invoiceType, setInvoiceType] = useState('');
+  const [purchaseOrderRef, setPurchaseOrderRef] = useState('');   // N° OC del cliente (SPSA), opcional
   const [masterDiscount, setMasterDiscount] = useState(0);
   const [orderNotes,  setOrderNotes]  = useState('');
   const [sucursalId, setSucursalId]   = useState('');
@@ -1402,6 +1403,7 @@ export default function SalesOrders() {
       setLines([{ productId: '', qty: 1, unitPrice: '', discountPct: 0 }]);
       setMasterDiscount(0);
       setInvoiceType('');
+      setPurchaseOrderRef('');
       setOrderNotes('');
       setPaymentCondition('CONTADO');
       setCreditDays('30');
@@ -1478,6 +1480,7 @@ export default function SalesOrders() {
       invoiceType: invoiceType || undefined,
       masterDiscountPct: masterDiscount > 0 ? masterDiscount : undefined,
       notes: orderNotes || undefined,
+      purchaseOrderRef: purchaseOrderRef.trim() || undefined,
       ...(sucursalId ? { sucursalId } : {}),
       lines: validLines.map(l => ({
         productId: l.productId,
@@ -1918,9 +1921,15 @@ export default function SalesOrders() {
           })()}
 
           {/* Notes + submit */}
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Notas</label>
-            <input className="input" value={orderNotes} onChange={e => setOrderNotes(e.target.value)} placeholder="Notas del pedido (opcional)..." />
+          <div className="grid grid-cols-1 sm:grid-cols-[220px_1fr] gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">N° orden de compra</label>
+              <input className="input font-mono" value={purchaseOrderRef} onChange={e => setPurchaseOrderRef(e.target.value)} placeholder="Opcional (p.ej. SPSA)" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Notas</label>
+              <input className="input" value={orderNotes} onChange={e => setOrderNotes(e.target.value)} placeholder="Notas del pedido (opcional)..." />
+            </div>
           </div>
           <div className="flex gap-2">
             <button className="btn-primary" disabled={!customerId || createOrder.isPending} onClick={handleCreateOrder}>

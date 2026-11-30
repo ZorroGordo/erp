@@ -4,7 +4,7 @@ import { useState } from 'react';
 import {
   Plus, Truck, MapPin, Clock, Package, Phone, User,
   ChevronDown, ChevronRight, Sparkles, Split,
-  GripVertical, Check, AlertCircle, Building2,
+  GripVertical, Check, AlertCircle, Building2, ArrowUp, ArrowDown, Hand,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -205,8 +205,6 @@ export default function Delivery() {
   const [suggestion, setSuggestion]     = useState<any>(null);
   const [suggestLoading, setSuggestLoading] = useState(false);
   const [splitMode, setSplitMode]       = useState<'full' | 'district'>('full');
-  const [showRouteForm, setShowRouteForm] = useState(false);
-  const [routeForm, setRouteForm]       = useState({ driverId: '', scheduledDate: today(), notes: '' });
   const [selectedPendingOrders, setSelectedPendingOrders] = useState<Set<string>>(new Set());
   const [suggestRouteResult, setSuggestRouteResult] = useState<any>(null);
   const [suggestRouteLoading, setSuggestRouteLoading] = useState(false);
@@ -239,7 +237,6 @@ export default function Delivery() {
       qc.invalidateQueries({ queryKey: ['routes'] });
       qc.invalidateQueries({ queryKey: ['delivery-pending-orders'] });
       toast.success('Ruta creada');
-      setShowRouteForm(false);
       setSuggestRouteResult(null);
       setSelectedPendingOrders(new Set());
       setSuggestedDriverId('');
@@ -263,17 +260,32 @@ export default function Delivery() {
   }
 
   // Suggest route from selected pending orders
-  async function fetchSuggestRoute() {
-    if (selectedPendingOrders.size === 0) return toast.error('Selecciona al menos un pedido');
+  // optimize=false → «Ruta manual»: mismo orden de la tabla, el usuario lo ajusta con ↑ ↓
+  async function fetchSuggestRoute(optimize = true) {
+    if (selectedPendingOrders.size === 0) {
+      setTab('pending');
+      return toast.error('Marca en la tabla los pedidos que van en la ruta');
+    }
     setSuggestRouteLoading(true);
     try {
-      const r = await api.post('/v1/delivery/suggest-route', { orderIds: Array.from(selectedPendingOrders) });
+      const ids = pendingOrders.filter((o: any) => selectedPendingOrders.has(o.id)).map((o: any) => o.id);
+      const r = await api.post('/v1/delivery/suggest-route', { orderIds: ids, optimize });
       setSuggestRouteResult(r.data);
     } catch {
       toast.error('Error al sugerir ruta');
     } finally {
       setSuggestRouteLoading(false);
     }
+  }
+
+  function moveSuggestedStop(from: number, to: number) {
+    setSuggestRouteResult((r: any) => {
+      if (!r) return r;
+      const stops = [...r.stops];
+      const [x] = stops.splice(from, 1);
+      stops.splice(to, 0, x);
+      return { ...r, stops };
+    });
   }
 
   // Confirm and create route(s)
@@ -346,7 +358,8 @@ export default function Delivery() {
           <h1 className="text-2xl font-bold text-gray-900">Despacho</h1>
           <p className="text-gray-500 text-sm">Rutas de entrega y planificación</p>
         </div>
-        <button className="btn-secondary flex items-center gap-2" onClick={() => setShowRouteForm(v => !v)}>
+        <button className="btn-secondary flex items-center gap-2" onClick={() => fetchSuggestRoute(false)}
+          title="Marca los pedidos en «Pedidos pendientes» y arma la ruta en el orden que quieras">
           <Plus size={16} /> Ruta manual
         </button>
       </div>
@@ -375,7 +388,11 @@ export default function Delivery() {
               {selectedPendingOrders.size > 0 && (
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-gray-500">{selectedPendingOrders.size} seleccionados</span>
-                  <button onClick={fetchSuggestRoute} disabled={suggestRouteLoading}
+                  <button onClick={() => fetchSuggestRoute(false)} disabled={suggestRouteLoading}
+                    className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-50 disabled:opacity-50 transition-colors">
+                    <Hand size={14} /> Ruta manual
+                  </button>
+                  <button onClick={() => fetchSuggestRoute(true)} disabled={suggestRouteLoading}
                     className="flex items-center gap-2 px-4 py-2 bg-brand-600 text-white rounded-xl text-sm font-medium hover:bg-brand-700 disabled:opacity-50 transition-colors">
                     {suggestRouteLoading
                       ? <><span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" /></>
@@ -441,9 +458,21 @@ export default function Delivery() {
           {suggestRouteResult && (
             <div className="card p-5 space-y-4 border-l-4 border-brand-500">
               <div className="flex items-center gap-2">
-                <Sparkles size={18} className="text-brand-500" />
-                <h3 className="font-semibold">Ruta sugerida — {suggestRouteResult.total} paradas</h3>
+                {suggestRouteResult.optimized ? <Sparkles size={18} className="text-brand-500" /> : <Hand size={18} className="text-gray-500" />}
+                <h3 className="font-semibold">
+                  {suggestRouteResult.optimized ? 'Ruta sugerida (por cercanía desde el obrador)' : 'Ruta manual'} — {suggestRouteResult.total} paradas
+                </h3>
+                {suggestRouteResult.optimized && suggestRouteResult.estimatedKm != null && (
+                  <span className="text-xs text-gray-500">≈ {suggestRouteResult.estimatedKm} km en línea recta</span>
+                )}
+                <button onClick={() => fetchSuggestRoute(true)} disabled={suggestRouteLoading}
+                  className="ml-auto text-xs text-brand-600 hover:text-brand-800 font-medium flex items-center gap-1">
+                  <Sparkles size={12} /> {suggestRouteResult.optimized ? 'Recalcular' : 'Optimizar orden'}
+                </button>
               </div>
+              <p className="text-xs text-gray-400">Puedes cambiar el orden con las flechas antes de confirmar.
+                {suggestRouteResult.unlocatedCount > 0 && <span className="text-amber-600"> {suggestRouteResult.unlocatedCount} pedido(s) sin distrito reconocido quedaron al final.</span>}
+              </p>
               {suggestRouteResult.byPostalCode?.length > 0 && (
                 <div className="flex flex-wrap gap-2">
                   {suggestRouteResult.byPostalCode.map((g: any) => (
@@ -456,12 +485,17 @@ export default function Delivery() {
                 </div>
               )}
               <div className="space-y-2">
-                {(suggestRouteResult.stops ?? []).map((s: any) => (
+                {(suggestRouteResult.stops ?? []).map((s: any, i: number, arr: any[]) => (
                   <div key={s.salesOrderId} className="flex items-center gap-3 bg-white border border-gray-200 rounded-xl p-3">
-                    <span className="w-6 h-6 rounded-full bg-brand-100 text-brand-700 text-xs font-bold flex items-center justify-center">{s.sequence}</span>
+                    <span className="w-6 h-6 rounded-full bg-brand-100 text-brand-700 text-xs font-bold flex items-center justify-center">{i + 1}</span>
                     <div className="flex-1 min-w-0">
                       <span className="font-medium text-sm text-gray-900">{s.customerName}</span>
+                      <span className="ml-2 text-[11px] font-medium text-purple-700 bg-purple-50 rounded px-1.5 py-0.5">{s.district}</span>
                       <div className="text-xs text-gray-500">{s.addressLine} {s.postalCode ? `(CP: ${s.postalCode})` : ''}</div>
+                    </div>
+                    <div className="flex flex-col">
+                      <button disabled={i === 0} onClick={() => moveSuggestedStop(i, i - 1)} className="p-0.5 text-gray-400 hover:text-brand-600 disabled:opacity-20" title="Subir"><ArrowUp size={14} /></button>
+                      <button disabled={i === arr.length - 1} onClick={() => moveSuggestedStop(i, i + 1)} className="p-0.5 text-gray-400 hover:text-brand-600 disabled:opacity-20" title="Bajar"><ArrowDown size={14} /></button>
                     </div>
                   </div>
                 ))}
@@ -547,36 +581,6 @@ export default function Delivery() {
       {/* ── Scheduled Routes Tab ──────────────────────────────────────────── */}
       {tab === 'scheduled' && (
         <>
-          {/* Manual route form */}
-          {showRouteForm && (
-            <div className="card p-5 space-y-4">
-              <h3 className="font-semibold text-gray-900">Nueva ruta manual</h3>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">Chofer</label>
-                  <select className="input" value={routeForm.driverId} onChange={e => setRouteForm(f => ({ ...f, driverId: e.target.value }))}>
-                    <option value="">Seleccionar chofer...</option>
-                    {drivers.map((d: any) => <option key={d.id} value={d.id}>{d.employee?.fullName ?? d.id}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">Fecha programada</label>
-                  <input type="date" className="input" value={routeForm.scheduledDate}
-                    onChange={e => setRouteForm(f => ({ ...f, scheduledDate: e.target.value }))} />
-                </div>
-                <div className="col-span-2">
-                  <label className="block text-xs font-medium text-gray-600 mb-1">Notas</label>
-                  <input className="input" value={routeForm.notes} placeholder="Instrucciones generales de la ruta..."
-                    onChange={e => setRouteForm(f => ({ ...f, notes: e.target.value }))} />
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <button className="btn-primary" onClick={() => createRoute.mutate({ ...routeForm, jobs: [] })}>Crear ruta</button>
-                <button className="btn-secondary" onClick={() => setShowRouteForm(false)}>Cancelar</button>
-              </div>
-            </div>
-          )}
-
           {/* Routes table */}
           <div className="card overflow-hidden">
             <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-2">

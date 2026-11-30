@@ -110,6 +110,7 @@ export async function invoicingRoutes(app: FastifyInstance) {
       currency?:    string;
       paymentDueDays?: number;
       salesOrderId?:  string;
+      purchaseOrderRef?: string;
       items: {
         description:  string;
         productId?:   string;
@@ -176,6 +177,7 @@ export async function invoicingRoutes(app: FastifyInstance) {
         currency,
         status:       'DRAFT' as never,
         salesOrderId: body.salesOrderId ?? null,
+        purchaseOrderRef: body.purchaseOrderRef?.trim() || null,
         paymentDueDate: dueDate,
         createdBy:    (req as any).user?.sub ?? 'system',
         lines: {
@@ -198,7 +200,9 @@ export async function invoicingRoutes(app: FastifyInstance) {
   });
 
   // ── PATCH /:id — edit draft invoice ──────────────────────────────────────
-  app.patch('/:id', { preHandler: [requireAnyOf('ACCOUNTANT', 'FINANCE_MGR', 'SUPER_ADMIN')] }, async (req, reply) => {
+  // Observaciones Ventas 30/11/26: SALES_MGR también edita el borrador (ajustar
+  // cantidades a lo que el cliente recibió antes de emitir la factura).
+  app.patch('/:id', { preHandler: [requireAnyOf('ACCOUNTANT', 'FINANCE_MGR', 'SALES_MGR', 'SUPER_ADMIN')] }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const invoice = await prisma.invoice.findUnique({ where: { id }, include: { lines: true } });
     if (!invoice) return reply.code(404).send({ error: 'NOT_FOUND' });
@@ -211,8 +215,10 @@ export async function invoicingRoutes(app: FastifyInstance) {
       entityId?: string;
       paymentDueDays?: number;
       salesOrderId?: string;
+      purchaseOrderRef?: string | null;
       items?: { description: string; productId?: string; qty: number; unitPrice: number; igvRate?: number }[];
     };
+    const ocData = body.purchaseOrderRef !== undefined ? { purchaseOrderRef: body.purchaseOrderRef?.trim() || null } : {};
 
     const igvRate = 0.18;
     let lineData: any = undefined;
@@ -242,6 +248,7 @@ export async function invoicingRoutes(app: FastifyInstance) {
           ...(body.entityId    !== undefined ? { entityId:    body.entityId }     : {}),
           ...(body.salesOrderId !== undefined ? { salesOrderId: body.salesOrderId } : {}),
           ...(dueDate ? { paymentDueDate: dueDate } : {}),
+          ...ocData,
           subtotalPen, igvPen, totalPen,
           lines: lineData,
         },
@@ -261,6 +268,7 @@ export async function invoicingRoutes(app: FastifyInstance) {
         ...(body.entityId    !== undefined ? { entityId:    body.entityId }     : {}),
         ...(body.salesOrderId !== undefined ? { salesOrderId: body.salesOrderId } : {}),
         ...(dueDate ? { paymentDueDate: dueDate } : {}),
+        ...ocData,
       },
       include: { lines: true },
     });
@@ -325,6 +333,7 @@ export async function invoicingRoutes(app: FastifyInstance) {
           currency: order.currency,
           status: 'DRAFT' as never,
           salesOrderId: order.id,
+          purchaseOrderRef: (order as any).purchaseOrderRef ?? null,
           paymentDueDate: dueDate,
           createdBy: (req as any).user?.sub ?? 'system',
           lines: { create: computedLines.map(l => ({ description: l.description, productId: l.productId, qty: l.qty, unitPrice: l.unitPrice, igvRate: l.igvRate, subtotal: l.subtotal, igv: l.igv, total: l.total })) },
